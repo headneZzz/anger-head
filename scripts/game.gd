@@ -2,6 +2,7 @@ class_name Game
 extends Node3D
 
 static var I: Game
+static var next_level := 0
 
 const CHECKPOINTS: Array[Vector3] = [
 	Vector3(0, 1.3, 5),      # спавн
@@ -9,6 +10,9 @@ const CHECKPOINTS: Array[Vector3] = [
 	Vector3(0, 1.3, -104),   # двор перед ямой
 	Vector3(0, 7.5, -141),   # начало крыш
 ]
+
+var level_index := 0
+var level_def: Dictionary
 
 var time_elapsed := 0.0
 var started := false
@@ -18,6 +22,7 @@ var finished := false
 var dead := false
 var kills := 0
 var total_enemies := 0
+var paused_menu := false
 
 var player: Player
 var ui: UI
@@ -29,16 +34,24 @@ var fisheye_current := 0.12
 var fisheye_target := 0.12
 var fisheye_punch_amount := 0.0
 
+var pause_layer: PauseMenu
+
 
 func _ready() -> void:
 	I = self
 	Engine.time_scale = 1.0
+	get_tree().paused = false
+	SettingsStore.load_settings()
+	level_index = next_level
+	level_def = Levels.DEFS[level_index]
 	sfx = Sfx.new()
 	add_child(sfx)
 	LevelBuilder.build(self)
+	_build_finish()
 	player = Player.new()
-	player.position = Vector3(0, 1.2, 5)
+	player.position = level_def["spawn"]
 	add_child(player)
+
 	# Динамический fish eye: слой 1, под UI (слой 2)
 	var fisheye_layer := CanvasLayer.new()
 	fisheye_layer.layer = 1
@@ -60,6 +73,26 @@ func _ready() -> void:
 		add_child(DebugDriver.new())
 
 
+func _build_finish() -> void:
+	var pad: Vector3 = level_def["pad"]
+	if pad != Vector3.INF:
+		LevelBuilder.box(self, pad, Vector3(3.8, 0.16, 3.8), Color(1.0, 0.85, 0.3), true)
+	var area := Area3D.new()
+	area.collision_layer = 0
+	area.collision_mask = 2
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = level_def["finish_size"]
+	col.shape = shape
+	area.add_child(col)
+	add_child(area)
+	area.global_position = level_def["finish_pos"]
+	area.body_entered.connect(func(body: Node) -> void:
+		if body is Player:
+			finish_reached()
+	)
+
+
 func choose_mode(easy: bool) -> void:
 	if started:
 		return
@@ -77,7 +110,7 @@ func _process(delta: float) -> void:
 		time_elapsed += delta
 		ui.set_time(time_elapsed)
 	fisheye_punch_amount = maxf(fisheye_punch_amount - delta * 1.2, 0.0)
-	var goal := clampf(fisheye_target + fisheye_punch_amount, 0.0, 0.85)
+	var goal := clampf((fisheye_target + fisheye_punch_amount) * SettingsStore.fisheye, 0.0, 0.9)
 	fisheye_current = lerpf(fisheye_current, goal, 1.0 - exp(-7.0 * delta))
 	fisheye_mat.set_shader_parameter("strength", fisheye_current)
 
@@ -87,6 +120,11 @@ func fisheye_punch(amount: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		_toggle_pause()
+		return
+	if paused_menu:
+		return
 	if not started:
 		if event.is_action_pressed("mode_1"):
 			choose_mode(false)
@@ -95,16 +133,58 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("restart"):
 		restart()
-	elif event.is_action_pressed("ui_cancel"):
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif event is InputEventMouseButton and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not finished:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+# ===== Пауза =====
+
+func _toggle_pause() -> void:
+	if finished:
+		return
+	if paused_menu:
+		_resume()
+		return
+	paused_menu = true
+	if pause_layer == null:
+		pause_layer = PauseMenu.new()
+		pause_layer.resumed.connect(_resume)
+		pause_layer.menu_requested.connect(to_menu)
+		add_child(pause_layer)
+	pause_layer.visible = true
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _resume() -> void:
+	paused_menu = false
+	if pause_layer:
+		pause_layer.visible = false
+	get_tree().paused = false
+	if started and not finished and not dead:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+# ===== Переходы =====
+
 func restart() -> void:
 	Engine.time_scale = 1.0
+	get_tree().paused = false
 	get_tree().reload_current_scene()
 
+
+func continue_next() -> void:
+	next_level = level_index + 1
+	restart()
+
+
+func to_menu() -> void:
+	Engine.time_scale = 1.0
+	get_tree().paused = false
+	get_tree().change_scene_to_file("res://scenes/menu.tscn")
+
+
+# ===== Геймплейные события =====
 
 func hitstop(duration := 0.07, time_scale := 0.05) -> void:
 	if Engine.time_scale < 1.0:
@@ -154,6 +234,10 @@ func _respawn_player() -> void:
 	for c in CHECKPOINTS:
 		if c.z >= player.global_position.z - 0.5 and c.z < best.z:
 			best = c
+	# Не телепортируем раньше спавна уровня
+	var spawn: Vector3 = level_def["spawn"]
+	if best.z > spawn.z:
+		best = spawn
 	player.global_position = best
 	player.velocity = Vector3.ZERO
 
@@ -173,36 +257,12 @@ func player_died(reason: String) -> void:
 
 
 func finish_reached() -> void:
-	if finished or dead:
+	if finished or dead or not started:
 		return
 	finished = true
 	sfx.play("win")
-	var best := _load_best()
-	if best < 0.0 or time_elapsed < best:
-		_save_best(time_elapsed)
-		best = time_elapsed
-	ui.show_win(time_elapsed, medal_for(time_elapsed), best, kills, total_enemies)
+	var best := Levels.save_best(level_index, time_elapsed)
+	var has_next := level_index + 1 < Levels.count()
+	ui.show_win(time_elapsed, Levels.medal_for(level_index, time_elapsed), best,
+		kills, total_enemies, has_next)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-
-
-func medal_for(t: float) -> String:
-	if t < 75.0:
-		return "ACE"
-	if t < 105.0:
-		return "ЗОЛОТО"
-	if t < 160.0:
-		return "СЕРЕБРО"
-	return "БРОНЗА"
-
-
-func _load_best() -> float:
-	var cfg := ConfigFile.new()
-	if cfg.load("user://best_time.cfg") != OK:
-		return -1.0
-	return cfg.get_value("run", "best", -1.0)
-
-
-func _save_best(t: float) -> void:
-	var cfg := ConfigFile.new()
-	cfg.set_value("run", "best", t)
-	cfg.save("user://best_time.cfg")

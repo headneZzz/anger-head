@@ -32,6 +32,8 @@ static func create(pos: Vector3, enemy_type: Type) -> Enemy:
 func _ready() -> void:
 	collision_layer = 8
 	collision_mask = 1 | 16
+	# Лицом ко входу на уровень, а не спиной к игроку
+	rotation.y = PI
 	Game.I.register_enemy()
 
 	var col := CollisionShape3D.new()
@@ -56,6 +58,9 @@ func _build_model() -> void:
 			parts[String(child.name)] = child
 
 	model = Node3D.new()
+	# Blender-фронт (-Y) после glTF-конвертации смотрит в +Z,
+	# а look_at в Godot целится стороной -Z: разворачиваем модель
+	model.rotation.y = PI
 	add_child(model)
 
 	_attach_part(parts, "Torso", null, Vector3(0, 1.14, 0), Vector3(0.54, 0.62, 0.4), Vector3.ZERO, 1.5)
@@ -194,9 +199,11 @@ func die(impulse: Vector3) -> void:
 	Game.I.add_child(corpse)
 	var bodies := {}
 	for part in parts_info:
-		var rb := RigidBody3D.new()
+		# Части рэгдолла: KillerProp, летящий труп убивает живых
+		var rb := KillerProp.new()
+		rb.kill_label = "ТРУПОМ ТОВАРИЩА"
 		rb.collision_layer = 16
-		rb.collision_mask = 1 | 16
+		rb.collision_mask = 1 | 8 | 16
 		rb.mass = part["mass"]
 		rb.linear_damp = 0.3
 		rb.angular_damp = 1.5

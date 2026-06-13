@@ -13,6 +13,37 @@ random.seed(7)
 OUT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "assets", "models"))
 os.makedirs(OUT, exist_ok=True)
 
+# Помимо GLB сохраняем общий .blend с галереей всех моделей
+BLEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "blender"))
+os.makedirs(BLEND_DIR, exist_ok=True)
+with open(os.path.join(BLEND_DIR, ".gdignore"), "w") as f:
+    f.write("")  # чтобы Godot не пытался импортировать .blend
+
+# Позиции моделей в галерее .blend
+GALLERY_SLOTS = {
+    "peasant.glb": (0, 0, 0),
+    "knight.glb": (2, 0, 0),
+    "poop.glb": (3.6, 0, 0.4),
+    "table_wood.glb": (5.5, 0, 0),
+    "barrel.glb": (7.5, 0, 0),
+    "cart.glb": (10, 0, 0),
+    "hut.glb": (16, 0, 0),
+    "pine.glb": (22, 0, 0),
+    "oak.glb": (26, 0, 0),
+    "house1.glb": (32, 0, 0),
+    "house2.glb": (40, 0, 0),
+    "stall.glb": (46, 0, 0),
+    "well.glb": (50, 0, 0),
+    "pennants.glb": (54, 0, 2),
+    "megastructure.glb": (0, 250, 0),
+}
+# Сборка персонажа в галерее: части по их игровым пивотам
+PART_PIVOTS = {
+    "Torso": (0, 0, 1.14), "Head": (0, 0, 1.63),
+    "ArmL": (-0.33, 0, 1.36), "ArmR": (0.33, 0, 1.36),
+    "LegL": (-0.13, 0, 0.85), "LegR": (0.13, 0, 0.85),
+}
+
 # Цвета
 TUNIC = (0.45, 0.35, 0.20)
 TUNIC_DARK = (0.30, 0.22, 0.12)
@@ -161,7 +192,19 @@ def export_glb(objects, filename):
         use_selection=True,
     )
     print("EXPORTED", filename)
+    # В галерею .blend идут КОПИИ с префиксом модели, оригиналы удаляем:
+    # иначе одинаковые имена частей (Torso и т.п.) получают суффиксы .001
+    # и ломают поиск частей в Godot
+    model_name = filename.replace(".glb", "")
+    slot = Vector(GALLERY_SLOTS.get(filename, (0, -10, 0)))
+    col = bpy.data.collections.new(model_name)
+    bpy.context.scene.collection.children.link(col)
     for o in objects:
+        base = o.name.split(".")[0]
+        dup = o.copy()
+        dup.name = "%s_%s" % (model_name, base)
+        dup.location = slot + Vector(PART_PIVOTS.get(base, (0, 0, 0)))
+        col.objects.link(dup)
         bpy.data.objects.remove(o, do_unlink=True)
 
 
@@ -344,6 +387,130 @@ def build_hut():
     export_glb([h.done()], "hut.glb")
 
 
+# ============ ФАХВЕРКОВЫЙ ДОМ (2 варианта) ============
+def build_house(idx):
+    h = B("House%d" % idx)
+    PLASTER = (0.80, 0.74, 0.62) if idx == 1 else (0.74, 0.70, 0.58)
+    BEAM = (0.24, 0.16, 0.09)
+    TILE = (0.58, 0.26, 0.16) if idx == 1 else (0.45, 0.30, 0.20)
+    SHUT = (0.35, 0.45, 0.28) if idx == 1 else (0.50, 0.28, 0.18)
+    w, d = 5.6, 5.0
+    wall_h = 2.6
+    # Каменный цоколь
+    h.cube(STONE, loc=(0, 0, 0.3), scale=(w, d, 0.6))
+    z = 0.6
+    for fl in range(2):
+        over = fl * 0.3
+        ww, dd = w + over * 2, d + over * 2
+        h.cube(PLASTER, loc=(0, 0, z + wall_h / 2), scale=(ww, dd, wall_h))
+        # Фахверк-балки и окна вокруг ВСЕХ четырёх стен
+        for dx, dy in [(0, -1), (0, 1), (-1, 0), (1, 0)]:
+            along_x = (dy != 0)
+            half = (ww if along_x else dd) / 2.0
+            off = (dd if along_x else ww) / 2.0 + 0.05
+
+            def wp(t, zz):
+                # точка на стене: t вдоль стены, zz высота
+                return (t if along_x else dx * off, dy * off if along_x else t, zz)
+
+            beam_h = (half * 2, 0.1, 0.18) if along_x else (0.1, half * 2, 0.18)
+            post = (0.18, 0.1, wall_h) if along_x else (0.1, 0.18, wall_h)
+            h.cube(BEAM, loc=wp(0, z + 0.09), scale=beam_h)
+            h.cube(BEAM, loc=wp(0, z + wall_h - 0.09), scale=beam_h)
+            for t in (-half + 0.12, 0, half - 0.12):
+                h.cube(BEAM, loc=wp(t, z + wall_h / 2), scale=post)
+            diag_rot = (0, 0.85, 0) if along_x else (0.85, 0, 0)
+            diag_rot2 = (0, -0.85, 0) if along_x else (-0.85, 0, 0)
+            diag_s = (0.14, 0.09, wall_h * 1.02) if along_x else (0.09, 0.14, wall_h * 1.02)
+            h.cube(BEAM, loc=wp(-half / 2, z + wall_h / 2), rot=diag_rot, scale=diag_s)
+            h.cube(BEAM, loc=wp(half / 2, z + wall_h / 2), rot=diag_rot2, scale=diag_s)
+            # Окна со ставнями (на заднюю стену не тратимся)
+            if (dx, dy) == (0, 1):
+                continue
+            for t in (-half / 2, half / 2):
+                win_s = (0.6, 0.08, 0.75) if along_x else (0.08, 0.6, 0.75)
+                cross_v = (0.07, 0.06, 0.75) if along_x else (0.06, 0.07, 0.75)
+                cross_h = (0.6, 0.06, 0.07) if along_x else (0.06, 0.6, 0.07)
+                shut_s = (0.24, 0.07, 0.75) if along_x else (0.07, 0.24, 0.75)
+                shut_off = 0.45
+                h.cube((0.13, 0.11, 0.09), loc=wp(t, z + wall_h * 0.55), scale=win_s)
+                h.cube(BEAM, loc=wp(t, z + wall_h * 0.55), scale=cross_v)
+                h.cube(BEAM, loc=wp(t, z + wall_h * 0.55), scale=cross_h)
+                h.cube(SHUT, loc=wp(t - shut_off, z + wall_h * 0.55), scale=shut_s)
+                h.cube(SHUT, loc=wp(t + shut_off, z + wall_h * 0.55), scale=shut_s)
+        z += wall_h
+    # Дверь
+    h.cube(WOOD_DARK, loc=(1.0 if idx == 1 else -1.0, -d / 2 - 0.08, 1.55), scale=(0.95, 0.16, 1.9))
+    h.ico(BRASS, M_METAL, loc=(0.65 if idx == 1 else -1.35, -d / 2 - 0.18, 1.5), r=0.05)
+    # Чердак и двускатная крыша (конёк вдоль X)
+    h.cube(PLASTER, loc=(0, 0, z + 0.7), scale=(w + 0.4, d - 0.8, 1.5))
+    roof_w = w + 1.2
+    h.cube(TILE, loc=(0, -(d / 4 + 0.15), z + 0.85), rot=(0.82, 0, 0), scale=(roof_w, d * 0.78, 0.16))
+    h.cube(TILE, loc=(0, (d / 4 + 0.15), z + 0.85), rot=(-0.82, 0, 0), scale=(roof_w, d * 0.78, 0.16))
+    h.cube(BEAM, loc=(0, 0, z + 1.72), scale=(roof_w, 0.32, 0.2))
+    # Труба
+    h.cube(BRICK, loc=(-1.4 if idx == 1 else 1.4, 0.9, z + 2.1), scale=(0.5, 0.5, 1.5))
+    export_glb([h.done()], "house%d.glb" % idx)
+
+
+# ============ РЫНОЧНЫЙ ЛОТОК ============
+def build_stall():
+    s = B("Stall")
+    # Прилавок
+    s.cube(WOOD, loc=(0, 0, 0.85), scale=(2.4, 1.2, 0.1))
+    s.cube(WOOD_DARK, loc=(0, 0, 0.42), scale=(2.2, 1.0, 0.75))
+    # Стойки
+    for sx in (-1.1, 1.1):
+        for sy in (-0.55, 0.55):
+            s.cube(WOOD_DARK, loc=(sx, sy, 1.1), scale=(0.12, 0.12, 2.2))
+    # Полосатый навес
+    for i in range(6):
+        x = -1.25 + i * 0.5
+        col = CRIMSON if i % 2 == 0 else (0.92, 0.88, 0.80)
+        s.cube(col, loc=(x, 0, 2.28), rot=(0.35, 0, 0), scale=(0.5, 1.7, 0.07))
+    # Товары: тыквы и мешки
+    s.ico((0.9, 0.5, 0.12), loc=(-0.6, -0.2, 1.05), r=0.18, scale=(1, 1, 0.8))
+    s.ico((0.85, 0.45, 0.1), loc=(-0.25, 0.15, 1.02), r=0.14, scale=(1, 1, 0.8))
+    s.ico((0.6, 0.5, 0.35), loc=(0.5, 0, 1.1), r=0.22, scale=(1, 1.2, 0.9))
+    s.ico((0.55, 0.45, 0.3), loc=(0.95, -0.25, 1.05), r=0.17, scale=(1, 1, 0.85))
+    export_glb([s.done()], "stall.glb")
+
+
+# ============ КОЛОДЕЦ ============
+def build_well():
+    w = B("Well")
+    w.cyl(STONE, loc=(0, 0, 0.4), r=0.85, depth=0.8, seg=10)
+    w.cyl(BLACK, loc=(0, 0, 0.82), r=0.65, depth=0.05, seg=10)
+    for sx in (-0.75, 0.75):
+        w.cube(WOOD_DARK, loc=(sx, 0, 1.5), scale=(0.14, 0.14, 1.5))
+    w.cyl(WOOD, loc=(0, 0, 1.45), rot=(0, math.pi / 2, 0), r=0.07, depth=1.4, seg=6)
+    # Крыша
+    w.cube((0.58, 0.26, 0.16), loc=(0, -0.35, 2.35), rot=(0.7, 0, 0), scale=(2.0, 0.9, 0.08))
+    w.cube((0.58, 0.26, 0.16), loc=(0, 0.35, 2.35), rot=(-0.7, 0, 0), scale=(2.0, 0.9, 0.08))
+    # Ведро
+    w.cyl(WOOD_DARK, loc=(0.25, 0, 1.05), r=0.13, depth=0.22, seg=8)
+    export_glb([w.done()], "well.glb")
+
+
+# ============ ГИРЛЯНДА ФЛАЖКОВ ============
+def build_pennants():
+    p = B("Pennants")
+    cols = [CRIMSON, (0.22, 0.4, 0.7), (0.85, 0.72, 0.2), (0.3, 0.55, 0.3)]
+    n = 11
+    for i in range(n + 1):
+        t = i / n
+        x = -3.5 + 7.0 * t
+        sag = -0.55 * math.sin(math.pi * t)
+        if i < n:
+            x2 = -3.5 + 7.0 * (i + 1) / n
+            sag2 = -0.55 * math.sin(math.pi * (i + 1) / n)
+            mid = ((x + x2) / 2, 0, (sag + sag2) / 2)
+            ang = math.atan2(sag2 - sag, x2 - x)
+            p.cube(WOOD_DARK, loc=mid, rot=(0, -ang, 0), scale=(0.68, 0.03, 0.03))  # верёвка
+            p.cube(cols[i % 4], loc=(mid[0], 0, mid[2] - 0.22), rot=(0, -ang, 0), scale=(0.3, 0.02, 0.4))
+    export_glb([p.done()], "pennants.glb")
+
+
 # ============ ДЕРЕВЬЯ ============
 def build_pine():
     t = B("Pine")
@@ -441,4 +608,13 @@ build_cart()
 build_hut()
 build_pine()
 build_oak()
+build_house(1)
+build_house(2)
+build_stall()
+build_well()
+build_pennants()
+
+BLEND_PATH = os.path.join(BLEND_DIR, "anger_head_models.blend")
+bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
+print("BLEND SAVED ->", BLEND_PATH)
 print("ALL MODELS DONE ->", OUT)

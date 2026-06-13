@@ -216,8 +216,8 @@ func _process(delta: float) -> void:
 				step = 28
 		28:
 			if t > 21.0:
-				# Телепорт на башню: финиш
-				p.global_position = Vector3(0, 10.6, -181)
+				# Телепорт в финиш-зону текущего уровня
+				p.global_position = (Game.I.level_def["finish_pos"] as Vector3) + Vector3(0, -0.4, 0)
 				p.head.rotation.x = 0.0
 				p.velocity = Vector3.ZERO
 				step = 29

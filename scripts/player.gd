@@ -73,8 +73,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if is_dead or Game.I.finished or not Game.I.started:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		rotate_y(-event.relative.x * MOUSE_SENS)
-		head.rotation.x = clampf(head.rotation.x - event.relative.y * MOUSE_SENS, -1.45, 1.45)
+		var sens := MOUSE_SENS * SettingsStore.sensitivity
+		rotate_y(-event.relative.x * sens)
+		head.rotation.x = clampf(head.rotation.x - event.relative.y * sens, -1.45, 1.45)
 
 
 func _physics_process(delta: float) -> void:
@@ -159,8 +160,7 @@ func _update_hud() -> void:
 	fx.set_motion(h_speed, strafe_input)
 	Game.I.fisheye_target = 0.10 + clampf(h_speed * 0.014, 0.0, 0.22) + (0.18 if hooked else 0.0)
 	if Game.I.ui:
-		Game.I.ui.set_pogo_ready(pogo_cd <= 0.0 and (is_on_floor() or air_pogo_charge) and stun <= 0.0)
-		Game.I.ui.set_abilities(tornado_cd <= 0.0, hook_cd <= 0.0 and not hooked)
+		Game.I.ui.update_skills(self)
 
 
 func _try_attack() -> void:
